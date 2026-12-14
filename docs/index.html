@@ -1811,7 +1811,7 @@ async function loadBars(force=false){
   }catch(err){if(generation===B.generation) B.error=err.message;}
   finally{if(generation===B.generation){B.loading=false;render();}}
 }
-function emptyBarDraft(){return {id:gid('bar'),version:0,venueId:'',date:'',payments:[]};}
+function emptyBarDraft(){return {id:gid('bar'),version:0,venueId:'',date:'',payments:[],expenses:[]};}
 function barDraftMethods(){
   const d=B.draft||emptyBarDraft();
   return B.methods.filter(m=>m.active!==false||d.payments.some(p=>p.id===m.id)).map(m=>({...m,name:d.payments.find(p=>p.id===m.id)?.name||m.name}));
@@ -1826,8 +1826,10 @@ function filteredBars(){
 const BAR_VAT_RATE=0.10;
 function barNet(gross){ return r2(Number(gross||0)/(1+BAR_VAT_RATE)); }
 function barVat(gross){ return r2(Number(gross||0)-barNet(gross)); }
+function barExpensesTotal(r){return r2(Array.isArray(r&&r.expenses)?r.expenses.reduce((a,x)=>a+(Number(x.amount)||0),0):Number(r&&r.expensesTotal||0));}
+function barNetAfter(r){return r2(barNet(r.total)-barExpensesTotal(r));}
 function barTotals(records){
-  return records.reduce((a,r)=>({gross:r2(a.gross+Number(r.total||0)),net:r2(a.net+barNet(r.total)),vat:r2(a.vat+barVat(r.total)),ours:r2(a.ours+barOurNet(r))}),{gross:0,net:0,vat:0,ours:0});
+  return records.reduce((a,r)=>({gross:r2(a.gross+Number(r.total||0)),net:r2(a.net+barNet(r.total)),vat:r2(a.vat+barVat(r.total)),ours:r2(a.ours+barOurNet(r)),expenses:r2(a.expenses+barExpensesTotal(r)),netAfter:r2(a.netAfter+barNetAfter(r))}),{gross:0,net:0,vat:0,ours:0,expenses:0,netAfter:0});
 }
 
 function barSummary(records){
@@ -1863,23 +1865,31 @@ function barFiltersHtml(){
 function barRecordsHtml(records){
   const t=barTotals(records);
   const anySplit=records.some(r=>barSplitFor(r.venueId)!==null);
-  return `<div class="card"><h3>Registros de barra · ${records.length}</h3><p class="dim" style="font-size:11px;margin:-8px 0 10px">El importe registrado es bruto (IVA 10 % incluido). La venta neta es el bruto sin ese IVA.</p><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Sala</th><th>Ingresos por método</th><th class="right">Bruto (IVA incl.)</th><th class="right">IVA 10 %</th><th class="right">Venta neta</th>${anySplit?'<th class="right">Parte ellos</th><th class="right">Parte La Opción</th>':''}<th>Acciones</th></tr></thead><tbody>${records.map(r=>`<tr><td>${esc(r.date)} <span class="dim">${weekdayShort(r.date)}</span></td><td>${esc(r.venueName)}</td><td>${r.payments.filter(p=>p.amount!==0).map(p=>`${esc(p.name)}: ${fmt(p.amount)}`).join('<br>')}</td><td class="right">${fmt(r.total)}</td><td class="right danger">-${fmt(barVat(r.total))}</td><td class="right fw700 cyan">${fmt(barNet(r.total))}</td>${anySplit?(()=>{const p=barSplitFor(r.venueId);return p===null?'<td class="right dim">—</td><td class="right fw700 success">'+fmt(barNet(r.total))+'</td>':`<td class="right pink">${fmt(r2(barNet(r.total)-barOurNet(r)))} <span class="dim">(${p} %)</span></td><td class="right fw700 success">${fmt(barOurNet(r))}</td>`;})():''}<td><div class="row-actions"><button class="btn btn-secondary btn-sm" data-bar-action="edit" data-bar-id="${esc(r.id)}">✏️ Editar</button>${S.role==='admin'?`<button class="btn btn-danger btn-sm" data-bar-action="delete" data-bar-id="${esc(r.id)}">Eliminar</button>`:''}</div></td></tr>`).join('')||`<tr><td colspan="${anySplit?9:7}" class="empty">Sin registros con estos filtros</td></tr>`}</tbody>${records.length?`<tfoot><tr><th colspan="3">Total · ${records.length} registros</th><th class="right">${fmt(t.gross)}</th><th class="right">-${fmt(t.vat)}</th><th class="right">${fmt(t.net)}</th>${anySplit?`<th class="right">${fmt(r2(t.net-t.ours))}</th><th class="right">${fmt(t.ours)}</th>`:''}<th></th></tr></tfoot>`:''}</table></div></div>`;
+  return `<div class="card"><h3>Registros de barra · ${records.length}</h3><p class="dim" style="font-size:11px;margin:-8px 0 10px">El importe registrado es bruto (IVA 10 % incluido). La venta neta es el bruto sin ese IVA.</p><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Sala</th><th>Ingresos por método</th><th class="right">Bruto (IVA incl.)</th><th class="right">IVA 10 %</th><th class="right">Venta neta</th>${anySplit?'<th class="right">Parte ellos</th><th class="right">Parte La Opción</th>':''}<th class="right">Gastos</th><th class="right">Neto tras gastos</th><th>Acciones</th></tr></thead><tbody>${records.map(r=>`<tr><td>${esc(r.date)} <span class="dim">${weekdayShort(r.date)}</span></td><td>${esc(r.venueName)}</td><td>${r.payments.filter(p=>p.amount!==0).map(p=>`${esc(p.name)}: ${fmt(p.amount)}`).join('<br>')}</td><td class="right">${fmt(r.total)}</td><td class="right danger">-${fmt(barVat(r.total))}</td><td class="right fw700 cyan">${fmt(barNet(r.total))}</td>${anySplit?(()=>{const p=barSplitFor(r.venueId);return p===null?'<td class="right dim">—</td><td class="right fw700 success">'+fmt(barNet(r.total))+'</td>':`<td class="right pink">${fmt(r2(barNet(r.total)-barOurNet(r)))} <span class="dim">(${p} %)</span></td><td class="right fw700 success">${fmt(barOurNet(r))}</td>`;})():''}<td class="right danger">${barExpensesTotal(r)>0?'-'+fmt(barExpensesTotal(r)):fmt(0)}</td><td class="right fw700">${fmt(barNetAfter(r))}</td><td><div class="row-actions"><button class="btn btn-secondary btn-sm" data-bar-action="edit" data-bar-id="${esc(r.id)}">✏️ Editar</button>${S.role==='admin'?`<button class="btn btn-danger btn-sm" data-bar-action="delete" data-bar-id="${esc(r.id)}">Eliminar</button>`:''}</div></td></tr>`).join('')||`<tr><td colspan="${anySplit?11:9}" class="empty">Sin registros con estos filtros</td></tr>`}</tbody>${records.length?`<tfoot><tr><th colspan="3">Total · ${records.length} registros</th><th class="right">${fmt(t.gross)}</th><th class="right">-${fmt(t.vat)}</th><th class="right">${fmt(t.net)}</th>${anySplit?`<th class="right">${fmt(r2(t.net-t.ours))}</th><th class="right">${fmt(t.ours)}</th>`:''}<th class="right">${t.expenses>0?'-'+fmt(t.expenses):fmt(0)}</th><th class="right">${fmt(t.netAfter)}</th><th></th></tr></tfoot>`:''}</table></div></div>`;
 }
 function renderBarBilling(){
   if(!B.draft) B.draft=emptyBarDraft();
   const d=B.draft;
   const venues=(S.config.venues||[]).filter(v=>v.active!==false||v.id===d.venueId);
   const methods=barDraftMethods();
+  // NUEVO: gastos de barra (concepto + importe). Se restan de la venta neta.
+  if(!Array.isArray(d.expenses)) d.expenses=[];
+  const expTotal=r2(d.expenses.reduce((a,g)=>a+(Number(g.amount)||0),0));
+  const expensesHtml=`<div class="field" style="margin-top:16px"><label>Gastos de barra</label></div>`
+    +d.expenses.map((g,i)=>`<div style="display:flex;gap:8px;margin-bottom:8px;align-items:center"><input type="text" maxlength="100" placeholder="Concepto (limones, hielo, papel…)" data-bar-exp-concept="${i}" value="${esc(g.concept||'')}" style="flex:1"/><input type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00" data-bar-exp-amount="${i}" value="${esc(g.amount??'')}" style="width:120px"/><button type="button" class="btn btn-danger btn-sm" data-bar-action="removeExpense" data-exp-index="${i}" title="Quitar gasto">✕</button></div>`).join('')
+    +`<button type="button" class="btn btn-secondary btn-sm" data-bar-action="addExpense">➕ Añadir gasto</button>`
+    +`<div class="finance-split" style="margin-top:12px"><span>Total gastos</span><strong id="bar-draft-expenses" class="danger">${expTotal>0?'-':''}${fmt(expTotal)}</strong></div>`
+    +`<p class="dim" style="font-size:11px;margin-top:6px">Gastos de la barra (limones, hielo, papel higiénico…). Se restan de la venta neta.</p>`;
   return `<div class="section-top"><div><h1 class="page-title">Facturación barra</h1><p class="page-sub">Consumos por sala y fecha</p></div><button class="btn btn-secondary btn-sm" data-bar-action="reload" ${B.loading?'disabled':''}>🔄 Actualizar barras</button></div>
     ${barLoadNotice()}${!B.loaded?'':`<form id="bar-form"><div class="grid grid-2 mb20">
-    <div class="card"><h3>${d.version?'Editar registro':'Nuevo registro'}</h3><div class="field"><label>Sala *</label><select data-bar-field="venueId" required><option value="">— Seleccionar —</option>${venues.map(v=>`<option value="${esc(v.id)}" ${d.venueId===v.id?'selected':''}>${esc(v.name)}${v.active===false?' (inactiva)':''}</option>`).join('')}</select></div><div class="field"><label>Fecha *</label><input type="date" data-bar-field="date" required value="${esc(d.date)}"/></div><div class="field"><label>Día de la semana</label><select data-bar-weekday ${d.date?'':'disabled'}>${d.date?weekdayOptions(weekdayIndexFromDate(d.date)):'<option value="">— Pon la fecha —</option>'}</select></div><p class="dim" style="font-size:11px;margin-top:-6px">El día se rellena solo con la fecha. Si cambias el día, la fecha se mueve a ese día de la misma semana.</p></div>
-    <div class="card"><h3>Ingresos</h3>${methods.map(m=>`<div class="field"><label>${esc(m.name)}${m.active===false?' (inactivo; registro histórico)':''}</label><input type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00" data-bar-payment="${esc(m.id)}" value="${esc(d.payments.find(p=>p.id===m.id)?.amount??'')}"/></div>`).join('')||'<p>No hay métodos activos. Añádelos en Administración.</p>'}${(()=>{const g=r2(d.payments.reduce((a,p)=>a+(Number(p.amount)||0),0));return `<div class="finance-split"><span>Total bruto (IVA incl.)</span><strong id="bar-draft-total">${fmt(g)}</strong></div><div class="finance-split"><span>IVA 10 %</span><strong id="bar-draft-vat" class="danger">-${fmt(barVat(g))}</strong></div><div class="finance-split total"><span>Venta neta</span><strong id="bar-draft-net" class="cyan">${fmt(barNet(g))}</strong></div>${(()=>{const p=barSplitFor(d.venueId);return p===null?'':`<p class="dim" style="font-size:11px;margin-top:6px">Reparto de sala: ${p} % de la venta neta para ellos y ${r2(100-p)} % para La Opción.</p>`;})()}`;})()}<p class="dim" style="font-size:11px;margin-top:8px">Introduce los importes cobrados con IVA incluido. La app resta el 10 % de IVA para obtener la venta neta.</p></div></div>
+    <div class="card"><h3>${d.version?'Editar registro':'Nuevo registro'}</h3><div class="field"><label>Sala *</label><select data-bar-field="venueId" required><option value="">— Seleccionar —</option>${venues.map(v=>`<option value="${esc(v.id)}" ${d.venueId===v.id?'selected':''}>${esc(v.name)}${v.active===false?' (inactiva)':''}</option>`).join('')}</select></div><div class="field"><label>Fecha *</label><input type="date" data-bar-field="date" required value="${esc(d.date)}"/></div><div class="field"><label>Día de la semana</label><select data-bar-weekday ${d.date?'':'disabled'}>${d.date?weekdayOptions(weekdayIndexFromDate(d.date)):'<option value="">— Pon la fecha —</option>'}</select></div><p class="dim" style="font-size:11px;margin-top:-6px">El día se rellena solo con la fecha. Si cambias el día, la fecha se mueve a ese día de la misma semana.</p>${expensesHtml}</div>
+    <div class="card"><h3>Ingresos</h3>${methods.map(m=>`<div class="field"><label>${esc(m.name)}${m.active===false?' (inactivo; registro histórico)':''}</label><input type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00" data-bar-payment="${esc(m.id)}" value="${esc(d.payments.find(p=>p.id===m.id)?.amount??'')}"/></div>`).join('')||'<p>No hay métodos activos. Añádelos en Administración.</p>'}${(()=>{const g=r2(d.payments.reduce((a,p)=>a+(Number(p.amount)||0),0));return `<div class="finance-split"><span>Total bruto (IVA incl.)</span><strong id="bar-draft-total">${fmt(g)}</strong></div><div class="finance-split"><span>IVA 10 %</span><strong id="bar-draft-vat" class="danger">-${fmt(barVat(g))}</strong></div><div class="finance-split"><span>Venta neta</span><strong id="bar-draft-net" class="cyan">${fmt(barNet(g))}</strong></div><div class="finance-split"><span>Gastos de barra</span><strong id="bar-draft-exp2" class="danger">${expTotal>0?'-':''}${fmt(expTotal)}</strong></div><div class="finance-split total"><span>Neto tras gastos</span><strong id="bar-draft-after" class="success">${fmt(r2(barNet(g)-expTotal))}</strong></div>${(()=>{const p=barSplitFor(d.venueId);return p===null?'':`<p class="dim" style="font-size:11px;margin-top:6px">Reparto de sala: ${p} % de la venta neta para ellos y ${r2(100-p)} % para La Opción.</p>`;})()}`;})()}<p class="dim" style="font-size:11px;margin-top:8px">Introduce los importes cobrados con IVA incluido. La app resta el 10 % de IVA para obtener la venta neta.</p></div></div>
     <div style="display:flex;gap:10px;margin-bottom:24px"><button type="submit" class="btn btn-primary" ${S.isSaving||!methods.length?'disabled':''}>${d.version?'Guardar cambios':'Guardar ingreso de barra'}</button><button type="button" class="btn btn-secondary" data-bar-action="new">${d.version?'Cancelar edición':'Limpiar formulario'}</button></div></form>${barFiltersHtml()}${barRecordsHtml(filteredBars())}`}`;
 }
 function renderBarDashboard(){
   const records=filteredBars(),summary=barSummary(records);
   return `<div class="section-top"><div><h1 class="page-title">Dashboard barras</h1><p class="page-sub">Facturación de consumiciones</p></div><button class="btn btn-secondary btn-sm" data-bar-action="reload" ${B.loading?'disabled':''}>🔄 Actualizar barras</button></div>${barLoadNotice()}${!B.loaded?'':`${barFiltersHtml()}
-    <div class="grid grid-kpis mb20"><div class="card"><div class="kpi-label">Total bruto (IVA incl.)</div><div class="kpi-value">${fmt(summary.total)}</div></div><div class="card"><div class="kpi-label">IVA 10 %</div><div class="kpi-value danger">-${fmt(summary.vat)}</div></div><div class="card"><div class="kpi-label">Venta neta</div><div class="kpi-value cyan">${fmt(summary.net)}</div><div class="kpi-sub">Bruto sin IVA</div></div>${(()=>{const t=barTotals(records);return t.ours!==t.net?`<div class="card"><div class="kpi-label">Parte La Opción</div><div class="kpi-value success">${fmt(t.ours)}</div><div class="kpi-sub">${fmt(r2(t.net-t.ours))} para ellos (reparto de sala)</div></div>`:'';})()}<div class="card"><div class="kpi-label">Registros</div><div class="kpi-value">${records.length}</div><div class="kpi-sub">${summary.days.length} días con registros</div></div><div class="card"><div class="kpi-label">Media neta por día</div><div class="kpi-value purple">${fmt(summary.days.length?summary.net/summary.days.length:0)}</div></div></div>
+    <div class="grid grid-kpis mb20"><div class="card"><div class="kpi-label">Total bruto (IVA incl.)</div><div class="kpi-value">${fmt(summary.total)}</div></div><div class="card"><div class="kpi-label">IVA 10 %</div><div class="kpi-value danger">-${fmt(summary.vat)}</div></div><div class="card"><div class="kpi-label">Venta neta</div><div class="kpi-value cyan">${fmt(summary.net)}</div><div class="kpi-sub">Bruto sin IVA</div></div>${(()=>{const td=barTotals(records);return td.expenses>0?`<div class="card"><div class="kpi-label">Gastos de barra</div><div class="kpi-value danger">-${fmt(td.expenses)}</div></div><div class="card"><div class="kpi-label">Neto tras gastos</div><div class="kpi-value success">${fmt(td.netAfter)}</div><div class="kpi-sub">Venta neta − gastos</div></div>`:'';})()}${(()=>{const t=barTotals(records);return t.ours!==t.net?`<div class="card"><div class="kpi-label">Parte La Opción</div><div class="kpi-value success">${fmt(t.ours)}</div><div class="kpi-sub">${fmt(r2(t.net-t.ours))} para ellos (reparto de sala)</div></div>`:'';})()}<div class="card"><div class="kpi-label">Registros</div><div class="kpi-value">${records.length}</div><div class="kpi-sub">${summary.days.length} días con registros</div></div><div class="card"><div class="kpi-label">Media neta por día</div><div class="kpi-value purple">${fmt(summary.days.length?summary.net/summary.days.length:0)}</div></div></div>
     <div class="grid grid-2 mb20"><div class="card"><h3>Facturación por sala</h3>${renderMiniBars(summary.venues,0,'var(--purple)',summary.venues.length)}</div><div class="card"><h3>Facturación por método de pago</h3>${renderMiniBars(summary.methods,0,'var(--cyan)',summary.methods.length)}</div></div>
     <div class="card mb20"><h3>Facturación por día de la semana</h3><div class="table-wrap"><table><thead><tr><th>Día</th><th class="right">Registros</th><th class="right">Bruto</th><th class="right">Venta neta</th><th class="right">Media neta por registro</th></tr></thead><tbody>${summary.weekdays.map((w,i)=>({w,i})).filter(x=>x.w.n>0).map(({w,i})=>`<tr><td>${WEEKDAYS[i]}</td><td class="right">${w.n}</td><td class="right">${fmt(w.cents/100)}</td><td class="right cyan fw700">${fmt(w.netCents/100)}</td><td class="right">${fmt(w.netCents/100/w.n)}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">Sin registros con estos filtros</td></tr>'}</tbody></table></div><div style="margin-top:14px">${renderMiniBars(summary.weekdays.map((w,i)=>[`${WEEKDAYS[i]} (${w.n})`,w.cents/100]).filter((e,i)=>summary.weekdays[i].n>0),0,'var(--cyan)',7)}</div></div>
     <div class="card mb20"><h3>Facturación por día</h3><div class="table-wrap"><table><thead><tr><th>Fecha</th><th class="right">Bruto (IVA incl.)</th><th class="right">IVA 10 %</th><th class="right">Venta neta</th></tr></thead><tbody>${summary.days.map(([date,total,net])=>`<tr><td>${esc(date)}</td><td class="right">${fmt(total)}</td><td class="right danger">-${fmt(r2(total-net))}</td><td class="right cyan fw700">${fmt(net)}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">Sin registros con estos filtros</td></tr>'}</tbody><tfoot><tr><th>Total</th><th class="right">${fmt(summary.total)}</th><th class="right">-${fmt(summary.vat)}</th><th class="right">${fmt(summary.net)}</th></tr></tfoot></table></div></div>${barRecordsHtml(records)}`}`;
@@ -1892,11 +1902,13 @@ async function saveBarForm(){
   if(S.isSaving||!B.draft)return;
   const d=B.draft;
   const payments=barDraftMethods().map(m=>({id:m.id,amount:Number(d.payments.find(p=>p.id===m.id)?.amount||0)}));
+  const expenses=(Array.isArray(d.expenses)?d.expenses:[]).map(x=>({concept:String(x.concept||'').trim(),amount:Number(x.amount||0)})).filter(x=>x.concept||x.amount>0);
   if(!d.venueId||!d.date) return showToast('Selecciona sala y fecha.','error');
   if(payments.some(p=>!Number.isFinite(p.amount)||p.amount<0))return showToast('Revisa los importes.','error');
+  if(expenses.some(x=>!Number.isFinite(x.amount)||x.amount<0))return showToast('Revisa los gastos.','error');
   S.isSaving=true;render();
   try{
-    const data=await apiPost({action:'saveBarRecord',id:d.id,version:d.version,venueId:d.venueId,date:d.date,payments});
+    const data=await apiPost({action:'saveBarRecord',id:d.id,version:d.version,venueId:d.venueId,date:d.date,payments,expenses});
     if(!data.record)throw new Error('El servidor no ha confirmado el registro. Actualiza Apps Script.');
     B.records=B.records.filter(r=>r.id!==data.record.id);B.records.push(data.record);
     B.draft=emptyBarDraft();showToast('Ingreso de barra guardado.','success');
@@ -1922,6 +1934,20 @@ async function saveBarMethods(){
   }catch(err){showToast(err.message,'error');}
   finally{S.isSaving=false;render();}
 }
+// NUEVO: recalcula los totales del borrador de barra (bruto, IVA, neta, gastos y neto tras gastos)
+// sin volver a renderizar, para no perder el foco mientras se escribe.
+function updateBarDraftTotals(){
+  if(!B.draft)return;
+  const g=r2((B.draft.payments||[]).reduce((a,x)=>a+(Number(x.amount)||0),0));
+  const et=r2((B.draft.expenses||[]).reduce((a,x)=>a+(Number(x.amount)||0),0));
+  const set=(id,txt)=>{const el=document.getElementById(id);if(el)el.textContent=txt;};
+  set('bar-draft-total',fmt(g));
+  set('bar-draft-vat','-'+fmt(barVat(g)));
+  set('bar-draft-net',fmt(barNet(g)));
+  set('bar-draft-expenses',(et>0?'-':'')+fmt(et));
+  set('bar-draft-exp2',(et>0?'-':'')+fmt(et));
+  set('bar-draft-after',fmt(r2(barNet(g)-et)));
+}
 function bindBarEvents(){
   const form=document.getElementById('bar-form');if(form)form.onsubmit=e=>{e.preventDefault();saveBarForm();};
   document.querySelectorAll('[data-bar-field]').forEach(el=>{el.onchange=()=>{if(B.draft)B.draft[el.dataset.barField]=el.value;if(el.dataset.barField==='venueId')render();};});
@@ -1929,11 +1955,10 @@ function bindBarEvents(){
     if(!B.draft)return;
     const id=el.dataset.barPayment;let p=B.draft.payments.find(x=>x.id===id);
     if(!p){p={id,amount:'',name:B.methods.find(m=>m.id===id)?.name||id};B.draft.payments.push(p);}p.amount=el.value;
-    const g=r2(B.draft.payments.reduce((a,x)=>a+(Number(x.amount)||0),0));
-    const total=document.getElementById('bar-draft-total');if(total)total.textContent=fmt(g);
-    const vat=document.getElementById('bar-draft-vat');if(vat)vat.textContent='-'+fmt(barVat(g));
-    const net=document.getElementById('bar-draft-net');if(net)net.textContent=fmt(barNet(g));
+    updateBarDraftTotals();
   };});
+  document.querySelectorAll('[data-bar-exp-concept]').forEach(el=>{el.oninput=()=>{const i=Number(el.dataset.barExpConcept);if(B.draft&&Array.isArray(B.draft.expenses)&&B.draft.expenses[i])B.draft.expenses[i].concept=el.value;};});
+  document.querySelectorAll('[data-bar-exp-amount]').forEach(el=>{el.oninput=()=>{const i=Number(el.dataset.barExpAmount);if(!B.draft||!Array.isArray(B.draft.expenses)||!B.draft.expenses[i])return;B.draft.expenses[i].amount=el.value;updateBarDraftTotals();};});
   document.querySelectorAll('[data-bar-weekday]').forEach(el=>{el.onchange=()=>{
     if(!B.draft||!B.draft.date)return;
     const nueva=shiftDateToWeekday(B.draft.date,el.value);
@@ -1955,6 +1980,8 @@ function bindBarEvents(){
       B.methodDraft.push({id:gid('bm'),name,active:true});return render();
     }
     if(action==='new'){B.draft=emptyBarDraft();return render();}
+    if(action==='addExpense'){if(!B.draft)B.draft=emptyBarDraft();if(!Array.isArray(B.draft.expenses))B.draft.expenses=[];B.draft.expenses.push({concept:'',amount:''});return render();}
+    if(action==='removeExpense'){const i=Number(el.dataset.expIndex);if(B.draft&&Array.isArray(B.draft.expenses))B.draft.expenses.splice(i,1);return render();}
     if(action==='clearFilters'){B.filters={month:'',from:'',to:'',weekday:'',venueId:''};return render();}
     if(action==='delete')return deleteBarEntry(el.dataset.barId);
     if(action==='edit'){
